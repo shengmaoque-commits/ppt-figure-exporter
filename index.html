@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PPT Figure Exporter · Web edition</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f4f8;color:#172c40;font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif}main{max-width:1240px;margin:auto;padding:32px 20px}
+h1{margin:0;font-size:clamp(26px,4vw,38px)}header p{margin:7px 0 20px;color:#4c6074}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 275px;gap:16px}section,aside{background:#fff;border:1px solid #d4deea;border-radius:12px;padding:16px;min-width:0}
+.stage{position:relative;display:grid;place-items:center;min-height:250px;background:#e8eef6;margin-top:12px;border-radius:7px;padding:8px}
+canvas{display:block;width:100%;height:auto;touch-action:none;cursor:crosshair}canvas[hidden]{display:none}
+.controls{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}button,select,input{font:inherit}button,select,input[type=number]{border:1px solid #94a9c0;border-radius:6px;padding:7px 10px;background:#fff;color:inherit}
+button:not(:disabled){cursor:pointer}button:disabled{opacity:.46}button.primary{background:#175caa;color:white;border-color:#175caa}label.field{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:6px;margin:0 0 10px}
+aside input,aside select{width:100%}#status,#size,.hint{color:#415b73;font-size:14px}#status{margin:10px 0 0}.hint{margin:10px 0 0}.drag{outline:2px solid #216aba}
+@media(max-width:760px){.layout{grid-template-columns:1fr}main{padding:20px 12px}}
+.language{float:right;margin:0 0 8px 10px;font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<header><label class="language">English / 中文 <select id="language" aria-label="Language / 语言"><option value="en">English</option><option value="zh">简体中文</option></select></label><h1><span data-en="PPT Figure Exporter" data-zh="PPT 高清裁图">PPT Figure Exporter</span> <small><span data-en="Web edition" data-zh="网页版">Web edition</span></small></h1><p><span data-en="Open an image exported from PowerPoint and select the area to keep. This tool works offline and processes images locally." data-zh="打开 PowerPoint 已导出的图片，框选需要的区域。本页可离线使用，图片在本机处理。">Open an image exported from PowerPoint and select the area to keep. This tool works offline and processes images locally.</span></p></header>
+<div class="layout">
+<section id="drop" aria-label="Image and crop selection" data-aria-en="Image and crop selection" data-aria-zh="图片和裁剪框">
+<label><span data-en="Open image" data-zh="选择图片">Open image</span> <input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,.png,.jpg,.jpeg,.webp,.bmp"></label>
+<div class="stage"><span id="empty"><span data-en="Drop a PNG, JPEG, WebP, or BMP here" data-zh="也可以把 PNG、JPEG、WebP 或 BMP 拖到这里">Drop a PNG, JPEG, WebP, or BMP here</span></span><canvas id="view" hidden aria-label="Drag on the image to select a crop" data-aria-en="Drag on the image to select a crop" data-aria-zh="在图片上拖动框选"></canvas></div>
+<p class="hint"><span data-en="Drag to select, resize with the corners, or drag inside to move. Hold Shift to redraw." data-zh="拖动框选，拖动框的边角调整，框内拖动可移动。按住 Shift 重新框选。">Drag to select, resize with the corners, or drag inside to move. Hold Shift to redraw.</span></p>
+</section>
+<aside aria-label="Export settings" data-aria-en="Export settings" data-aria-zh="导出设置">
+<label class="field"><span data-en="File format" data-zh="文件格式">File format</span> <select id="format"><option value="png">PNG</option><option value="jpg">JPEG</option><option value="bmp">BMP</option></select></label>
+<label class="field"><span data-en="DPI tag" data-zh="DPI 标记">DPI tag</span> <input id="dpi" type="number" min="1" max="2400" value="600"></label>
+<div class="controls"><button id="trim" disabled><span data-en="Trim solid edges" data-zh="自动去纯色边">Trim solid edges</span></button><button id="reset" disabled><span data-en="Reset crop" data-zh="恢复整图">Reset crop</span></button></div>
+<p id="size"><span data-en="No image loaded" data-zh="尚未打开图片">No image loaded</span></p>
+<button class="primary" id="save" disabled><span data-en="Download crop" data-zh="下载裁剪图片">Download crop</span></button>
+<p id="status" role="status"><span data-en="Open an image to get started." data-zh="先选择一张图片。">Open an image to get started.</span></p>
+<p class="hint"><span data-en="The DPI tag sets the intended print size. Export preserves the crop's pixel dimensions." data-zh="DPI 标记影响按原尺寸排版时的大小。导出保留裁剪区域的像素尺寸。">The DPI tag sets the intended print size. Export preserves the crop's pixel dimensions.</span></p>
+</aside>
+</div>
+</main>
+<script>
+"use strict";
+const get = id => document.getElementById(id);
+let chinese = false;
+const tr = (en, zh) => chinese ? zh : en;
+const view = get("view"), context = view.getContext("2d");
+let picture, selection, gesture, filename, generation = 0, saving = false;
+const say = message => { get("status").textContent = message; };
+function draw() {
+  if (!picture) return;
+  context.drawImage(picture, 0, 0, view.width, view.height);
+  const {x,y,w,h} = selection, sx = view.width / picture.width, sy = view.height / picture.height;
+  context.fillStyle = "rgba(18,37,61,.55)";
+  context.fillRect(0, 0, view.width, y * sy);
+  context.fillRect(0, (y + h) * sy, view.width, view.height - (y + h) * sy);
+  context.fillRect(0, y * sy, x * sx, h * sy);
+  context.fillRect((x + w) * sx, y * sy, view.width - (x + w) * sx, h * sy);
+  context.strokeStyle = "#1881ed"; context.lineWidth = 2;
+  context.strokeRect(x * sx, y * sy, w * sx, h * sy);
+  context.fillStyle = "#1881ed";
+  for (const [a,b] of [[x,y],[x+w,y],[x,y+h],[x+w,y+h]]) context.fillRect(a*sx-4,b*sy-4,8,8);
+  get("size").textContent = w + " × " + h + tr(" px", " 像素");
+  get("save").disabled = saving || !w || !h;
+}
+function reset() {
+  gesture = null;
+  selection = {x:0,y:0,w:picture.width,h:picture.height};
+  draw();
+}
+async function openImage(file) {
+  if (!file) return;
+  const request = ++generation;
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    if (request !== generation) return;
+    if (image.naturalWidth * image.naturalHeight > 80000000) throw Error(tr("This image exceeds 80 million pixels.", "图片超过 8000 万像素。"));
+    picture = image;
+    filename = file.name.replace(/\.[^.]+$/, "");
+    const scale = Math.min(1, 1300 / Math.max(image.width, image.height));
+    view.width = Math.round(image.width * scale); view.height = Math.max(1, Math.round(image.height * scale));
+    view.width = Math.max(1, view.width);
+    get("empty").hidden = true; view.hidden = false;
+    get("trim").disabled = get("reset").disabled = false;
+    reset(); say(tr("Image ready.", "图片已就绪。"));
+  } catch (error) {
+    if (request === generation) say(tr("Could not open the image. Use PNG, JPEG, WebP, or BMP. ", "无法打开图片。请使用 PNG、JPEG、WebP 或 BMP。 ") + error.message);
+  } finally { URL.revokeObjectURL(url); }
+}
+get("file").addEventListener("change", event => openImage(event.target.files[0]));
+const drop = get("drop");
+drop.addEventListener("dragover", event => { event.preventDefault(); drop.classList.add("drag"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("drag"));
+drop.addEventListener("drop", event => { event.preventDefault(); drop.classList.remove("drag"); openImage(event.dataTransfer.files[0]); });
+const clamp = (value, max) => Math.max(0, Math.min(max, value));
+function imagePoint(event) {
+  const rect = view.getBoundingClientRect();
+  return {
+    x: Math.round(clamp((event.clientX - rect.left) * picture.width / rect.width, picture.width)),
+    y: Math.round(clamp((event.clientY - rect.top) * picture.height / rect.height, picture.height)),
+    tx: 10 * picture.width / rect.width, ty: 10 * picture.height / rect.height
+  };
+}
+view.addEventListener("pointerdown", event => {
+  if (!picture || event.button !== 0 || gesture) return;
+  const p = imagePoint(event), s = {...selection};
+  const corners = [[s.x,s.y,s.x+s.w,s.y+s.h],[s.x+s.w,s.y,s.x,s.y+s.h],
+    [s.x,s.y+s.h,s.x+s.w,s.y],[s.x+s.w,s.y+s.h,s.x,s.y]];
+  const corner = !event.shiftKey && corners.find(([x,y]) => Math.abs(x-p.x)<p.tx && Math.abs(y-p.y)<p.ty);
+  const move = !event.shiftKey && !corner && (s.w<picture.width || s.h<picture.height) &&
+    p.x>=s.x && p.x<=s.x+s.w && p.y>=s.y && p.y<=s.y+s.h;
+  gesture = {p,s,corner,move,id:event.pointerId,changed:false};
+  view.setPointerCapture(event.pointerId);
+});
+view.addEventListener("pointermove", event => {
+  if (!gesture || gesture.id !== event.pointerId) return;
+  const end = imagePoint(event), {p,s,corner,move} = gesture;
+  if (!gesture.changed && p.x === end.x && p.y === end.y) return;
+  gesture.changed = true;
+  if (move) {
+    selection = {...s,x:clamp(s.x+end.x-p.x,picture.width-s.w),y:clamp(s.y+end.y-p.y,picture.height-s.h)};
+  } else {
+    const [x,y] = corner ? corner.slice(2) : [p.x,p.y];
+    selection = {x:Math.min(x,end.x),y:Math.min(y,end.y),w:Math.abs(x-end.x),h:Math.abs(y-end.y)};
+  }
+  draw();
+});
+function endGesture(event) {
+  if (!gesture || gesture.id !== event.pointerId) return;
+  if (!selection.w || !selection.h || event.type === "pointercancel") selection = gesture.s;
+  gesture = null; draw();
+}
+view.addEventListener("pointerup", endGesture);
+view.addEventListener("pointercancel", endGesture);
+get("reset").onclick = reset;
+function trimBounds(data, w, h) {
+  const samples = [], tolerance = 6;
+  const near = (i, bg) => data[i+3] <= 10 || bg.every((c,k) => Math.abs(data[i+k]-c)<=tolerance);
+  for (let i=0;i<64;i++) {
+    const x=Math.round(i*(w-1)/63), y=Math.round(i*(h-1)/63);
+    samples.push(x*4, ((h-1)*w+x)*4, y*w*4, (y*w+w-1)*4);
+  }
+  const bg = [0,1,2].map(k => samples.map(i => data[i+k]).sort((a,b)=>a-b)[128]);
+  if (samples.filter(i => near(i,bg)).length < 192) return null;
+  let l=w,t=h,r=-1,b=-1;
+  for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
+    if (near((y*w+x)*4,bg)) continue;
+    l=Math.min(l,x); t=Math.min(t,y); r=Math.max(r,x); b=Math.max(b,y);
+  }
+  if(r<0) return null;
+  return [Math.max(0,l-2),Math.max(0,t-2),Math.min(w,r+3),Math.min(h,b+3)];
+}
+function cropCanvas(s, white) {
+  const canvas = document.createElement("canvas");
+  canvas.width=s.w; canvas.height=s.h;
+  const ctx=canvas.getContext("2d");
+  if (white) { ctx.fillStyle="#fff"; ctx.fillRect(0,0,s.w,s.h); }
+  ctx.drawImage(picture,s.x,s.y,s.w,s.h,0,0,s.w,s.h);
+  return canvas;
+}
+get("trim").onclick = () => {
+  const s = selection;
+  if (!s.w || !s.h) return;
+  try {
+    const scale = Math.min(1, 1800 / Math.max(s.w,s.h));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1,Math.round(s.w*scale)); c.height=Math.max(1,Math.round(s.h*scale));
+    const ctx=c.getContext("2d",{willReadFrequently:true});
+    ctx.drawImage(picture,s.x,s.y,s.w,s.h,0,0,c.width,c.height);
+    const bounds = trimBounds(ctx.getImageData(0,0,c.width,c.height).data,c.width,c.height);
+    if (!bounds) { say(tr("No clear solid border and content found in this selection.", "当前框内未检测到明确的纯色边和内容。")); return; }
+    const [l,t,r,b]=bounds, x=Math.floor(l*s.w/c.width), y=Math.floor(t*s.h/c.height);
+    selection = {x:s.x+x,y:s.y+y,w:Math.ceil(r*s.w/c.width)-x,h:Math.ceil(b*s.h/c.height)-y};
+    draw(); say(tr("Selection trimmed by border color.", "裁剪框已按边缘颜色收紧。"));
+  } catch(error) { say(tr("Auto-trim failed. ", "自动裁剪失败。 ") + error.message); }
+};
+function pngDpi(bytes, dpi) {
+  const density = new Uint8Array(21), dv = new DataView(density.buffer);
+  dv.setUint32(0,9); density.set([112,72,89,115],4);
+  const ppm = Math.round(dpi / 0.0254);
+  dv.setUint32(8,ppm); dv.setUint32(12,ppm); density[16]=1;
+  let crc = 0xffffffff;
+  for (const v of density.subarray(4,17)) {
+    crc ^= v;
+    for(let j=0;j<8;j++) crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+  }
+  dv.setUint32(17,crc^0xffffffff);
+  const parts=[bytes.subarray(0,8)];
+  const input=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  for(let i=8;i<bytes.length;) {
+    const end=i+12+input.getUint32(i);
+    const kind=String.fromCharCode(...bytes.subarray(i+4,i+8));
+    if(kind!=="pHYs") parts.push(bytes.subarray(i,end));
+    if(kind==="IHDR") parts.push(density);
+    i=end;
+  }
+  return new Blob(parts,{type:"image/png"});
+}
+function jpegDpi(bytes,dpi) {
+  for (let i=2; i+4<bytes.length && bytes[i]===255; ) {
+    const marker=bytes[i+1];
+    if(marker===0xda || marker===0xd9) break;
+    const length=bytes[i+2]*256+bytes[i+3];
+    if(length<2 || i+2+length>bytes.length) break;
+    if(marker===0xe0 && length>=16 && String.fromCharCode(...bytes.subarray(i+4,i+9))==="JFIF\0") {
+      const dv=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+      bytes[i+11]=1; dv.setUint16(i+12,dpi); dv.setUint16(i+14,dpi);
+      return new Blob([bytes],{type:"image/jpeg"});
+    }
+    i+=2+length;
+  }
+  const app0=new Uint8Array([255,224,0,16,74,70,73,70,0,1,1,1,dpi>>8,dpi&255,dpi>>8,dpi&255,0,0]);
+  return new Blob([bytes.subarray(0,2),app0,bytes.subarray(2)],{type:"image/jpeg"});
+}
+function bmpBlob(canvas,dpi) {
+  const {width:w,height:h}=canvas, row=Math.ceil(w*3/4)*4;
+  const pixels=canvas.getContext("2d").getImageData(0,0,w,h).data;
+  const bytes=new Uint8Array(54+row*h), dv=new DataView(bytes.buffer);
+  bytes.set([66,77]); dv.setUint32(2,bytes.length,true); dv.setUint32(10,54,true);
+  dv.setUint32(14,40,true); dv.setInt32(18,w,true); dv.setInt32(22,h,true);
+  dv.setUint16(26,1,true); dv.setUint16(28,24,true); dv.setUint32(34,row*h,true);
+  const ppm=Math.round(dpi/0.0254);
+  dv.setInt32(38,ppm,true); dv.setInt32(42,ppm,true);
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
+    const s=(y*w+x)*4, d=54+(h-1-y)*row+x*3;
+    bytes[d]=pixels[s+2]; bytes[d+1]=pixels[s+1]; bytes[d+2]=pixels[s];
+  }
+  return new Blob([bytes],{type:"image/bmp"});
+}
+get("save").onclick = async () => {
+  const dpi = get("dpi").valueAsNumber;
+  if (!Number.isInteger(dpi) || dpi<1 || dpi>2400) { say(tr("Enter a whole number from 1 through 2400 for DPI.", "请输入 1 到 2400 之间的整数 DPI。")); return; }
+  const ext=get("format").value, name=filename, request=generation;
+  const s={...selection};
+  saving=true; draw();
+  try {
+    const canvas=cropCanvas(s,ext!=="png");
+    let blob;
+    if(ext==="bmp") blob=bmpBlob(canvas,dpi);
+    else {
+      const type=ext==="png"?"image/png":"image/jpeg";
+      const encoded=await new Promise(resolve=>canvas.toBlob(resolve,type,0.95));
+      if(!encoded || encoded.type!==type) throw Error(tr("This browser could not encode the selected format.", "浏览器无法编码此格式。"));
+      const bytes=new Uint8Array(await encoded.arrayBuffer());
+      blob=ext==="png"?pngDpi(bytes,dpi):jpegDpi(bytes,dpi);
+    }
+    const url=URL.createObjectURL(blob), a=document.createElement("a");
+    a.href=url; a.download=name+tr("_crop_", "_裁剪_")+dpi+"dpi."+ext;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+    if(request===generation) say(tr("Download started: ", "已发起下载：")+s.w+" × "+s.h+tr(" px, ", " 像素，")+dpi+tr(" DPI.", " DPI。"));
+  } catch(error) { say(tr("Export failed. ", "导出失败。 ") + error.message); }
+  finally { saving=false; draw(); }
+};
+get("language").addEventListener("change", () => {
+  chinese = get("language").value === "zh";
+  document.documentElement.lang = chinese ? "zh-CN" : "en";
+  document.title = tr("PPT Figure Exporter · Web edition", "PPT 高清裁图 · 网页版");
+  const locale = chinese ? "zh" : "en";
+  for (const element of document.querySelectorAll("[data-en]")) {
+    if (element.isConnected) element.textContent = element.dataset[locale];
+  }
+  for (const element of document.querySelectorAll("[data-aria-en]")) {
+    element.setAttribute("aria-label", chinese ? element.dataset.ariaZh : element.dataset.ariaEn);
+  }
+  if (picture) { draw(); say(tr("Image ready.", "图片已就绪。")); }
+  else { get("size").textContent = tr("No image loaded", "尚未打开图片"); say(tr("Open an image to get started.", "先选择一张图片。")); }
+});
+</script>
+</body>
+</html>
